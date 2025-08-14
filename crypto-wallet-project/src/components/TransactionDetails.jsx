@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { ExternalLink, Copy, Clock, CheckCircle, XCircle } from 'lucide-react';
-import { getSolanaTransaction } from '../services/blockchain';
+import { ExternalLink, Copy, CheckCircle, XCircle } from 'lucide-react';
+import { getSolTransaction, getEthTransaction, getBtcTransactions } from '../services/blockchain';
+import { ethers } from 'ethers';
 
 const TransactionDetails = ({ coin, transactionHash, onClose }) => {
     const [transaction, setTransaction] = useState(null);
@@ -9,10 +10,32 @@ const TransactionDetails = ({ coin, transactionHash, onClose }) => {
 
     useEffect(() => {
         const fetchTransaction = async () => {
+            if (!transactionHash) return;
             try {
                 setLoading(true);
-                const data = await getSolanaTransaction(transactionHash);
-                setTransaction(data);
+                let txData;
+                switch (coin.symbol) {
+                    case 'ETH':
+                        // Note: Etherscan API for a single transaction hash is a premium feature.
+                        // We will fetch the list and find the transaction.
+                        const ethTxs = await getEthTransaction(coin.address);
+                        txData = ethTxs.find(tx => tx.hash === transactionHash);
+                        break;
+                    case 'BTC':
+                        // Note: Blockchain.info API for a single transaction hash can be fetched like this
+                        const btcRes = await fetch(`https://blockchain.info/rawtx/${transactionHash}?cors=true`);
+                        txData = await btcRes.json();
+                        break;
+                    case 'SOL':
+                        // The getSolTransaction function in the service gets a list.
+                        // For a single transaction, a more direct RPC call is better.
+                        const solTxs = await getSolTransaction(coin.address);
+                        txData = solTxs.find(tx => tx.hash === transactionHash);
+                        break;
+                    default:
+                        throw new Error('Unsupported coin type');
+                }
+                setTransaction(txData);
                 setError(null);
             } catch (err) {
                 setError('Failed to fetch transaction details');
@@ -22,17 +45,79 @@ const TransactionDetails = ({ coin, transactionHash, onClose }) => {
             }
         };
 
-        if (transactionHash) {
-            fetchTransaction();
-        }
-    }, [transactionHash]);
+        fetchTransaction();
+    }, [transactionHash, coin]);
 
-    const copyToClipboard = (text) => {
-        navigator.clipboard.writeText(text);
-        alert('Copied to clipboard!');
+    const getExplorerUrl = () => {
+        switch (coin.symbol) {
+            case 'ETH': return `https://etherscan.io/tx/${transactionHash}`;
+            case 'BTC': return `https://www.blockchain.com/btc/tx/${transactionHash}`;
+            case 'SOL': return `https://solscan.io/tx/${transactionHash}`;
+            default: return '#';
+        }
     };
 
-    if (!transactionHash) return null;
+    const renderEthDetails = () => (
+        <div className="space-y-4">
+            <div className="bg-gray-800/50 p-4 rounded-lg">
+                <div className="flex items-center justify-between mb-2">
+                    <span className="text-gray-400">From</span>
+                    <span className="text-white font-mono text-sm truncate">{transaction.from}</span>
+                </div>
+                <div className="flex items-center justify-between mb-2">
+                    <span className="text-gray-400">To</span>
+                    <span className="text-white font-mono text-sm truncate">{transaction.to}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                    <span className="text-gray-400">Value</span>
+                    <span className="text-white">{transaction.value} ETH</span>
+                </div>
+            </div>
+        </div>
+    );
+
+    const renderBtcDetails = () => (
+        <div className="space-y-4">
+            <div className="bg-gray-800/50 p-4 rounded-lg">
+                <div className="flex items-center justify-between mb-2">
+                    <span className="text-gray-400">Fee</span>
+                    <span className="text-white">{transaction.fee / 100000000} BTC</span>
+                </div>
+                <div className="flex items-center justify-between">
+                    <span className="text-gray-400">Received Time</span>
+                    <span className="text-white">{new Date(transaction.time * 1000).toLocaleString()}</span>
+                </div>
+            </div>
+        </div>
+    );
+
+    const renderSolDetails = () => (
+        <div className="space-y-4">
+            <div className="bg-gray-800/50 p-4 rounded-lg">
+                <div className="flex items-center justify-between mb-2">
+                    <span className="text-gray-400">Status</span>
+                    <span className={`capitalize ${transaction.status === 'success' ? 'text-green-400' : 'text-red-400'}`}>{transaction.status}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                    <span className="text-gray-400">Amount</span>
+                    <span className="text-white">{transaction.value.toFixed(9)} SOL</span>
+                </div>
+            </div>
+        </div>
+    );
+
+    const renderTransactionDetails = () => {
+        switch (coin.symbol) {
+            case 'ETH':
+                return renderEthDetails();
+            case 'BTC':
+                return renderBtcDetails();
+            case 'SOL':
+                return renderSolDetails();
+            default:
+                return null;
+        }
+    };
 
     return (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -40,12 +125,9 @@ const TransactionDetails = ({ coin, transactionHash, onClose }) => {
                 <div className="p-6">
                     <div className="flex justify-between items-center mb-6">
                         <h3 className="text-xl font-bold text-white">
-                            Transaction Details
+                            {coin.name} Transaction Details
                         </h3>
-                        <button
-                            onClick={onClose}
-                            className="text-gray-400 hover:text-white"
-                        >
+                        <button onClick={onClose} className="text-gray-400 hover:text-white">
                             &times;
                         </button>
                     </div>
@@ -59,39 +141,13 @@ const TransactionDetails = ({ coin, transactionHash, onClose }) => {
                             {error}
                         </div>
                     ) : transaction ? (
-                        <div className="space-y-4">
-                            {/* Basic Info */}
-                            <div className="bg-gray-800/50 p-4 rounded-lg">
-                                <div className="flex items-center justify-between mb-2">
-                                    <span className="text-gray-400">Status</span>
-                                    {transaction.meta.err ? (
-                                        <span className="text-red-400 flex items-center">
-                                            <XCircle className="mr-1" size={16} /> Failed
-                                        </span>
-                                    ) : (
-                                        <span className="text-green-400 flex items-center">
-                                            <CheckCircle className="mr-1" size={16} /> Confirmed
-                                        </span>
-                                    )}
-                                </div>
-                                <div className="flex items-center justify-between mb-2">
-                                    <span className="text-gray-400">Block</span>
-                                    <span className="text-white">{transaction.slot}</span>
-                                </div>
-                                <div className="flex items-center justify-between">
-                                    <span className="text-gray-400">Fee</span>
-                                    <span className="text-white">
-                                        {(transaction.meta.fee / 1000000000).toFixed(9)} SOL
-                                    </span>
-                                </div>
-                            </div>
-
-                            {/* Transaction Hash */}
-                            <div className="bg-gray-800/50 p-4 rounded-lg">
+                        <>
+                            {renderTransactionDetails()}
+                            <div className="bg-gray-800/50 p-4 rounded-lg mt-4">
                                 <div className="flex justify-between items-center mb-2">
                                     <span className="text-gray-400">Transaction ID</span>
                                     <button
-                                        onClick={() => copyToClipboard(transactionHash)}
+                                        onClick={() => navigator.clipboard.writeText(transactionHash)}
                                         className="text-cyan-400 hover:text-cyan-300 flex items-center"
                                     >
                                         <Copy size={14} className="mr-1" />
@@ -102,7 +158,7 @@ const TransactionDetails = ({ coin, transactionHash, onClose }) => {
                                         {transactionHash}
                                     </p>
                                     <a
-                                        href={`https://solscan.io/tx/${transactionHash}`}
+                                        href={getExplorerUrl()}
                                         target="_blank"
                                         rel="noopener noreferrer"
                                         className="text-cyan-400 hover:text-cyan-300 ml-2 flex items-center"
@@ -111,71 +167,7 @@ const TransactionDetails = ({ coin, transactionHash, onClose }) => {
                                     </a>
                                 </div>
                             </div>
-
-                            {/* Instructions */}
-                            <div className="bg-gray-800/50 p-4 rounded-lg">
-                                <h4 className="text-gray-300 mb-2">Instructions</h4>
-                                {transaction.transaction.message.instructions.map((inst, i) => (
-                                    <div key={i} className="mb-3 last:mb-0">
-                                        <div className="flex items-center text-sm text-gray-400 mb-1">
-                                            <span>Program:</span>
-                                            <span className="font-mono ml-2 text-white">
-                                                {inst.programId}
-                                            </span>
-                                        </div>
-                                        {inst.accounts && (
-                                            <div className="text-sm">
-                                                <span className="text-gray-400">Accounts:</span>
-                                                <ul className="list-disc list-inside ml-4">
-                                                    {inst.accounts.map((acc, j) => (
-                                                        <li key={j} className="font-mono text-white">
-                                                            {acc}
-                                                        </li>
-                                                    ))}
-                                                </ul>
-                                            </div>
-                                        )}
-                                    </div>
-                                ))}
-                            </div>
-
-                            {/* Balance Changes */}
-                            <div className="bg-gray-800/50 p-4 rounded-lg">
-                                <h4 className="text-gray-300 mb-2">Balance Changes</h4>
-                                <table className="w-full text-sm">
-                                    <thead>
-                                        <tr className="text-gray-400 border-b border-gray-700">
-                                            <th className="text-left pb-2">Account</th>
-                                            <th className="text-right pb-2">Before</th>
-                                            <th className="text-right pb-2">After</th>
-                                            <th className="text-right pb-2">Change</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {transaction.meta.preBalances.map((preBalance, i) => {
-                                            const postBalance = transaction.meta.postBalances[i];
-                                            const change = postBalance - preBalance;
-                                            return (
-                                                <tr key={i} className="border-b border-gray-800">
-                                                    <td className="py-2 text-white font-mono text-xs truncate max-w-xs">
-                                                        {transaction.transaction.message.accountKeys[i]}
-                                                    </td>
-                                                    <td className="py-2 text-right text-white">
-                                                        {(preBalance / 1000000000).toFixed(4)} SOL
-                                                    </td>
-                                                    <td className="py-2 text-right text-white">
-                                                        {(postBalance / 1000000000).toFixed(4)} SOL
-                                                    </td>
-                                                    <td className={`py-2 text-right ${change >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                                                        {change >= 0 ? '+' : ''}{(change / 1000000000).toFixed(4)} SOL
-                                                    </td>
-                                                </tr>
-                                            );
-                                        })}
-                                    </tbody>
-                                </table>
-                            </div>
-                        </div>
+                        </>
                     ) : (
                         <div className="text-center py-8 text-gray-400">
                             No transaction data available
